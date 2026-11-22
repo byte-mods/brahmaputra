@@ -42,17 +42,54 @@ const MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
 const STREAM_RECEIVE_WINDOW: u32 = 32 * 1024 * 1024;
 /// Bytes in flight across all streams of a connection.
 const CONNECTION_WINDOW: u32 = 256 * 1024 * 1024;
-const MAX_DISCOVERED_UDP_PAYLOAD: u16 = 9000;
+
+/// How many datagrams quinn hands the kernel in one segmentation-offload
+/// batch (`MAX_TRANSMIT_SEGMENTS` in its connection driver). To the kernel
+/// that batch is a single UDP datagram carrying several segments.
+const GSO_BATCH_SEGMENTS: u16 = 10;
+/// The most a single IPv4 UDP datagram can carry: 65,535 less the IP and
+/// UDP headers.
+const MAX_UDP_DATAGRAM_PAYLOAD: u16 = 65_507;
+/// The largest datagram MTU discovery may settle on. Ten of them must fit
+/// one UDP datagram, or the kernel refuses every full offload batch with
+/// `EMSGSIZE` — which quinn's socket layer treats as a successful send,
+/// because that error is also what an MTU probe above the interface MTU
+/// returns. With the old 9,000-byte bound, a 1 MiB record on loopback lost
+/// its first few batches that way, the sender read the silence as a black
+/// hole and spent the rest of the connection in 1,200-byte datagrams
+/// without offload: ~90 MB/s where the same path does three times that.
+const MAX_DISCOVERED_UDP_PAYLOAD: u16 = 6_500;
+const _: () = assert!(
+    MAX_DISCOVERED_UDP_PAYLOAD as u32 * GSO_BATCH_SEGMENTS as u32
+        <= MAX_UDP_DATAGRAM_PAYLOAD as u32,
+    "a full offload batch must fit one UDP datagram"
+);
+const _: () = assert!(
+    MAX_DISCOVERED_UDP_PAYLOAD >= 1200,
+    "below QUIC's minimum datagram"
+);
 
 /// The largest UDP payload this endpoint advertises and probes for.
-/// `BRAHMAPUTRA_QUIC_MAX_UDP_PAYLOAD` overrides the 9,000-byte default, for
-/// diagnosing a path that loses jumbo datagrams.
+/// `BRAHMAPUTRA_QUIC_MAX_UDP_PAYLOAD` overrides the 6,500-byte default, for
+/// diagnosing a path that loses large datagrams. While segmentation offload
+/// is on, the override is clamped so a full batch still fits one datagram.
 fn max_udp_payload() -> u16 {
-    std::env::var("BRAHMAPUTRA_QUIC_MAX_UDP_PAYLOAD")
+    let requested = std::env::var("BRAHMAPUTRA_QUIC_MAX_UDP_PAYLOAD")
         .ok()
         .and_then(|value| value.parse::<u16>().ok())
         .filter(|value| (1200..=65527).contains(value))
-        .unwrap_or(MAX_DISCOVERED_UDP_PAYLOAD)
+        .unwrap_or(MAX_DISCOVERED_UDP_PAYLOAD);
+    clamp_udp_payload(requested, segmentation_offload())
+}
+
+/// Bound `requested` so that, with offload on, `GSO_BATCH_SEGMENTS`
+/// datagrams of that size never exceed what one UDP datagram can carry.
+fn clamp_udp_payload(requested: u16, offload: bool) -> u16 {
+    if offload {
+        requested.min(MAX_UDP_DATAGRAM_PAYLOAD / GSO_BATCH_SEGMENTS)
+    } else {
+        requested
+    }
 }
 
 /// Whether to let quinn hand the kernel several datagrams per send (UDP
@@ -342,6 +379,19 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
+    #[test]
+    fn a_full_offload_batch_of_the_largest_datagram_fits_one_udp_datagram() {
+        // quinn sends up to GSO_BATCH_SEGMENTS datagrams per socket call;
+        // the kernel sees them as one UDP datagram and rejects anything
+        // above the 16-bit length limit with EMSGSIZE, which quinn then
+        // ignores as if it had been sent.
+        // A diagnostic override cannot reintroduce the failure while
+        // offload is on, and is honoured as given once offload is off.
+        assert_eq!(clamp_udp_payload(9000, true), MAX_UDP_DATAGRAM_PAYLOAD / 10);
+        assert_eq!(clamp_udp_payload(1400, true), 1400);
+        assert_eq!(clamp_udp_payload(9000, false), 9000);
+    }
+
     #[tokio::test]
     async fn quic_discovers_jumbo_paths_and_survives_dropped_oversized_datagrams() {
         for path_limit in [9000, 1400] {
@@ -422,12 +472,14 @@ mod tests {
                     // every MTU probe succeeded. The final MTU is not a record
                     // of the largest size that was successfully discovered.
                     tokio::time::timeout(Duration::from_secs(5), async {
-                        while client.connection.stats().path.current_mtu != 9000 {
+                        while client.connection.stats().path.current_mtu
+                            != MAX_DISCOVERED_UDP_PAYLOAD
+                        {
                             tokio::time::sleep(Duration::from_millis(1)).await;
                         }
                     })
                     .await
-                    .expect("jumbo probes must be acknowledged up to the configured ceiling");
+                    .expect("probes must be acknowledged up to the configured ceiling");
                 }
                 for sequence in 0..8 {
                     let payload: Vec<u8> = (0..512 * 1024)
@@ -444,7 +496,25 @@ mod tests {
                     client.connection.stats().path
                 );
                 if path_limit == 9000 {
-                    assert_eq!(seen.load(Ordering::Relaxed), 9000);
+                    // The path would carry 9,000 bytes; the ceiling is ours,
+                    // chosen so a full offload batch fits one UDP datagram.
+                    assert_eq!(
+                        seen.load(Ordering::Relaxed),
+                        usize::from(MAX_DISCOVERED_UDP_PAYLOAD)
+                    );
+                    let stats = client.connection.stats();
+                    // Where the kernel offers UDP segmentation offload, the
+                    // 4 MiB of requests above must have gone out in batches:
+                    // fewer socket calls than datagrams. With the old
+                    // 9,000-byte ceiling every full batch was rejected.
+                    if cfg!(target_os = "linux") {
+                        assert!(
+                            stats.udp_tx.ios < stats.udp_tx.datagrams,
+                            "segmentation offload must batch datagrams: {} ios for {} datagrams",
+                            stats.udp_tx.ios,
+                            stats.udp_tx.datagrams
+                        );
+                    }
                 } else {
                     assert!(dropped.load(Ordering::Relaxed) > 0);
                     assert!(mtu <= 1400, "oversized probes cannot raise the usable MTU");

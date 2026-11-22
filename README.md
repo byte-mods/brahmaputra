@@ -518,9 +518,12 @@ substantially faster on a LAN — QUIC's advantages appear on lossy or
 long-haul links, and its costs are measured in
 [docs/benchmarks.md §5](docs/benchmarks.md).
 
-QUIC probes for larger UDP payloads up to 9,000 bytes on capable paths. It
+QUIC probes for larger UDP payloads up to 6,500 bytes on capable paths. It
 starts with small packets and increases their size only after successful
-probes, so ordinary-MTU paths do not require jumbo-frame configuration.
+probes, so ordinary-MTU paths do not require jumbo-frame configuration. The
+ceiling is set so that a full segmentation-offload batch of ten datagrams
+still fits the 65,535-byte UDP maximum; a larger one makes the kernel reject
+every full batch, which the transport cannot tell from loss.
 
 TLS uses a self-signed certificate generated at startup. That gives
 confidentiality and integrity; identity comes from
@@ -1463,7 +1466,7 @@ Each row is asserted by a script, not by argument.
 | `--min-cleanable-dirty-ratio` | 0.5 | how dirty a log must be before a compaction pass rewrites it |
 | `--min-compaction-lag-ms`, `--max-compaction-lag-ms` | 0 / off | protect a record from compaction for a while; force a pass regardless of the ratio |
 | `--flush-interval-messages`, `--flush-interval-ms` | off | fsync policy |
-| `--writeback-bytes` | 8 MiB | hand a segment's appended bytes to kernel writeback (an `fdatasync` on a dedicated thread, never on the partition actor) once this many have accumulated, so dirty pages never reach the memory limit where the kernel stops every writer to drain them at once. A scheduling hint, not a flush; 0 disables it |
+| `--writeback-bytes` | 8 MiB | hand a segment's appended bytes to kernel writeback (an `fdatasync` on a small pool of writeback threads, never on the partition actor) once this many have accumulated, so dirty pages never reach the memory limit where the kernel stops every writer to drain them at once. A scheduling hint, not a flush; 0 disables it |
 | `--max-frame-bytes` | 32 MiB | largest request or response frame (`socket.request.max.bytes`) |
 | `--max-message-bytes` | off | largest batch a producer may send (`message.max.bytes`) |
 | `--index-interval-bytes` | 4096 | sparse-index density (`log.index.interval.bytes`) |

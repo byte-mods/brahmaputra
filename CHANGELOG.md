@@ -32,17 +32,23 @@ indexes and checkpoints are read unchanged.
   progress and took p99.9 acknowledgement latency from 6.2 s to 0.3 s.
 
 - **Appended bytes are handed to writeback continuously.** Every
-  `--writeback-bytes` (default 8 MiB) a segment asks the kernel to start
-  writing its recent appends out: `sync_file_range(SYNC_FILE_RANGE_WRITE)`
-  on Linux, which schedules I/O without waiting for it. Where the
-  filesystem refuses the hint — overlayfs, which is a container's root —
-  the file is queued for `fdatasync` on one dedicated writeback thread
-  instead, coalesced to one request per segment. This is RocksDB's
-  `bytes_per_sync` discipline. It is a scheduling hint, not a durability
-  guarantee: `flush.messages` and `flush.ms` still own durability, and 0
-  disables it. Writeback now runs alongside production instead of all at
-  once at the dirty limit, so dirty data no longer carries over to stall
-  the consume phase that follows.
+  `--writeback-bytes` (default 8 MiB) a segment asks the kernel to write
+  its recent appends out. `sync_file_range(SYNC_FILE_RANGE_WRITE)` was the
+  obvious call and was shown by direct experiment to return success and
+  write nothing on overlayfs, which is a container's root, so the mechanism
+  is an `fdatasync` queued to a small pool of writeback threads (one per
+  CPU, at least four, at most sixteen), coalesced to one request per
+  segment and never run on a partition actor. It is a pool because
+  `fdatasync` is latency-bound: on the benchmark host twenty-four 8 MiB
+  syncs took 418 ms through one thread and 68 ms spread across six files,
+  and when a single thread fell behind a 1 MiB-record producer at
+  400 MB/s the dirty backlog reached the cgroup limit and the kernel
+  parked every writer for five seconds — the original stall, back at a
+  higher ingest rate. This is RocksDB's `bytes_per_sync` discipline. It is
+  a scheduling hint, not a durability guarantee: `flush.messages` and
+  `flush.ms` still own durability, and 0 disables it. Writeback now runs
+  alongside production instead of all at once at the dirty limit, so dirty
+  data no longer carries over to stall the consume phase that follows.
 
 - **A follower truncation no longer trips the writeback cursor.** Found by
   the workspace suite on the first run of this change: a segment cut
@@ -83,10 +89,27 @@ indexes and checkpoints are read unchanged.
   one. The comparison pairs each QUIC and tcp-tls row with the
   Kafka-over-TLS row of the same phase; the plaintext Kafka rows and their
   pairing with TCP are unchanged, and every Kafka-over-TLS row is
-  published. Against Kafka over TLS, tcp-tls wins all 18 of its rows and
-  QUIC 16 of 18; the two it loses are 1 MiB records, diagnosed in the
-  release review to the per-byte cost of userspace QUIC in a four-CPU
-  container rather than to anything the broker does.
+  published.
+
+- **QUIC's datagram ceiling is 6,500 bytes, not 9,000, and large records
+  over QUIC are no longer slow.** quinn hands the kernel up to ten
+  datagrams per socket call when segmentation offload is on, and the
+  kernel sees that batch as one UDP datagram with a 16-bit length. Ten
+  9,000-byte datagrams do not fit, so the kernel refused every full batch
+  with `EMSGSIZE` — an error quinn's socket layer deliberately treats as a
+  successful send, because it is also what an MTU probe above the
+  interface MTU returns. Each refused batch was simply gone. The sender
+  read the silence as loss and then as a black-holed path, fell to
+  1,200-byte datagrams for the life of the connection and stopped
+  batching, which is where the "per-byte cost of userspace QUIC" in the
+  first 0.10.1 review actually came from: a 1 MiB record in nine hundred
+  packets and nine hundred system calls each way. It happened on loopback,
+  where nothing is ever lost. The ceiling now keeps a full batch inside
+  one datagram, the client test for discovery asserts that offload batches
+  on Linux, and the diagnostic override is clamped the same way while
+  offload is on. On the 1 MiB-record reproduction inside the benchmark
+  container, produce went from 92 to 236 MB/s and consume from 87 to
+  268 MB/s, with no loss and no black hole detected.
 
 - **QUIC endpoints ask for the largest UDP socket buffers the host
   allows** (16 MiB, which the kernel clamps to its ceiling; 4 MiB here),

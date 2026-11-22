@@ -29,7 +29,12 @@ else. And segments hand their appended bytes to writeback every
 `--writeback-bytes` (8 MiB): `sync_file_range(SYNC_FILE_RANGE_WRITE)` was
 the obvious call and was found, by direct test, to return success and write
 nothing on overlayfs — a container's root — so the mechanism is an
-`fdatasync` queued to one dedicated thread, coalesced per segment.
+`fdatasync` queued to a small pool of writeback threads, coalesced per
+segment. A single thread was tried first and outrun by a 1 MiB-record
+producer at 400 MB/s, which brought the five-second park back; `fdatasync`
+waits on device latency, so the syncs of different segments have to
+overlap to keep up (418 ms serial against 68 ms across six files for the
+same 192 MiB on this host).
 
 Measured in the container before the matrix rerun, Brahmaputra only, same
 harness settings (1,000,000 × 256 B per client, acks=1, no compression):

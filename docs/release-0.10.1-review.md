@@ -35,8 +35,16 @@ append was queued behind the previous phase's flush.
   In the container reproduction this alone removed the zero-throughput
   cliff and took p99.9 acknowledgement latency from 6.2 s to 0.3 s.
 - **Appended bytes are handed to writeback every `--writeback-bytes`**
-  (default 8 MiB) by an `fdatasync` queued to one dedicated thread,
-  coalesced per segment. `sync_file_range(SYNC_FILE_RANGE_WRITE)` was
+  (default 8 MiB) by an `fdatasync` queued to a small pool of writeback
+  threads (one per CPU, at least four), coalesced per segment. It began
+  as one thread; the second matrix run on this tree showed a 1 MiB-record
+  producer over TCP ingesting at 400 MB/s outrunning it, the dirty
+  backlog reaching the cgroup limit, and the kernel parking every writer
+  for five seconds — the original stall at a higher rate. `fdatasync` is
+  latency-bound, not bandwidth-bound: twenty-four 8 MiB syncs measured
+  418 ms through one thread and 68 ms spread across six files on this
+  host, so overlapping them is what keeps the hint ahead of the
+  producer. `sync_file_range(SYNC_FILE_RANGE_WRITE)` was
   tested first and found, by a direct experiment inside the container, to
   return success and write nothing on overlayfs; a hint that cannot be
   trusted is worse than one that costs a thread. With the queue in place,
