@@ -37,6 +37,18 @@ const DEFAULT_REPLICA_LAG_TIME_MAX_MS: u64 = 10_000;
 const DEFAULT_LEADER_REBALANCE_INTERVAL_MS: u64 = 300_000;
 const METADATA_SYNC_INTERVAL: Duration = Duration::from_millis(50);
 const REPLICATION_RECONCILE_INTERVAL: Duration = Duration::from_millis(100);
+
+/// An interval loop period, overridable in milliseconds from the
+/// environment (clamped to 10 ms - 60 s). The defaults suit a replicated
+/// cluster; a single small node can relax them, because each tick walks
+/// every partition (or re-reads cluster metadata) even when nothing changed.
+fn interval_from_env(var: &str, default: Duration) -> Duration {
+    std::env::var(var)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(|ms| Duration::from_millis(ms.clamp(10, 60_000)))
+        .unwrap_or(default)
+}
 /// Internal consumer-group offsets topic (Blueprint 05 §1), auto-created in
 /// cluster mode once the local node is registered.
 const OFFSETS_TOPIC: &str = "__consumer_offsets";
@@ -1408,7 +1420,7 @@ async fn replication_maintenance(
     broker_epoch: watch::Receiver<BrokerEpoch>,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
-    let mut refresh = interval(REPLICATION_RECONCILE_INTERVAL);
+    let mut refresh = interval(interval_from_env("BRAHMAPUTRA_REPLICATION_RECONCILE_MS", REPLICATION_RECONCILE_INTERVAL));
     refresh.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut lag_state = ReplicaLagState::default();
 
@@ -2124,7 +2136,7 @@ async fn synchronize_metadata(
     cache: MetadataCache,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
-    let mut refresh = interval(METADATA_SYNC_INTERVAL);
+    let mut refresh = interval(interval_from_env("BRAHMAPUTRA_METADATA_SYNC_MS", METADATA_SYNC_INTERVAL));
     refresh.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         tokio::select! {
@@ -2266,6 +2278,23 @@ async fn ensure_admin_user(
     // whole node.
     wait_for_shutdown(shutdown).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod interval_env_tests {
+    use super::*;
+
+    #[test]
+    fn interval_from_env_defaults_parses_and_clamps() {
+        let d = Duration::from_millis(100);
+        assert_eq!(interval_from_env("BRAHMAPUTRA_TEST_UNSET_INTERVAL", d), d);
+        std::env::set_var("BRAHMAPUTRA_TEST_INTERVAL_A", "2000");
+        assert_eq!(interval_from_env("BRAHMAPUTRA_TEST_INTERVAL_A", d), Duration::from_millis(2000));
+        std::env::set_var("BRAHMAPUTRA_TEST_INTERVAL_B", "1");
+        assert_eq!(interval_from_env("BRAHMAPUTRA_TEST_INTERVAL_B", d), Duration::from_millis(10));
+        std::env::set_var("BRAHMAPUTRA_TEST_INTERVAL_C", "junk");
+        assert_eq!(interval_from_env("BRAHMAPUTRA_TEST_INTERVAL_C", d), d);
+    }
 }
 
 #[cfg(test)]

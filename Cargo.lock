@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "brahmaputra-broker"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "base64",
  "brahmaputra-client",
@@ -324,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "brahmaputra-cli"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "brahmaputra-broker",
@@ -343,7 +343,7 @@ dependencies = [
 
 [[package]]
 name = "brahmaputra-client"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "brahmaputra-metadata",
  "brahmaputra-protocol",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "brahmaputra-controller"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "brahmaputra-dashboard"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "argon2",
  "async-stream",
@@ -405,7 +405,7 @@ dependencies = [
 
 [[package]]
 name = "brahmaputra-metadata"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "argon2",
  "base64",
@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "brahmaputra-metrics"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "dashmap",
  "serde",
@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "brahmaputra-protocol"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "bytes",
  "crc32c",
@@ -440,7 +440,7 @@ dependencies = [
 
 [[package]]
 name = "brahmaputra-server"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -462,7 +462,7 @@ dependencies = [
 
 [[package]]
 name = "brahmaputra-storage"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "brahmaputra-protocol",
  "bytes",
@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "brahmaputra-ws-gateway"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "axum",

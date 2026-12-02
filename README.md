@@ -1319,6 +1319,12 @@ variable — `BRAHMAPUTRA_DEFAULT_PARTITIONS`, `BRAHMAPUTRA_RETENTION_MS`,
 its flag rather than passing an empty value. Extra flags can be appended
 after the image name.
 
+Two background loop periods are environment-only (milliseconds, clamped to
+10 ms - 60 s): `BRAHMAPUTRA_REPLICATION_RECONCILE_MS` (default 100) and
+`BRAHMAPUTRA_METADATA_SYNC_MS` (default 50). Every reconcile tick walks every
+partition the node leads, so a single small node with many partitions can
+relax them (for example 2000 and 500) to cut idle CPU.
+
 ## Durability, retention and quotas
 
 **Durability** is replication-first, as Kafka's is. `acks=all` plus

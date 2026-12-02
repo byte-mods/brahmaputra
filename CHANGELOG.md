@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.2 — 2026-12-02
+
+Idle CPU on small single-node deployments.
+
+**No wire change and no on-disk format change.** Wire version 4; logs,
+indexes and checkpoints are read unchanged. Defaults are unchanged.
+
+### Changed
+
+- **The replication reconcile and metadata sync periods are configurable.**
+  Every 100 ms the reconcile loop walks every partition the node leads, and
+  every 50 ms the metadata loop re-reads cluster metadata, even when nothing
+  has changed. On a 4-vCPU single-node broker with 126 partitions and about
+  25 requests a second this alone held the broker at 18-30 % of a core while
+  idle (about 27,000 thread wake-ups a second). They are now set from
+  `BRAHMAPUTRA_REPLICATION_RECONCILE_MS` and `BRAHMAPUTRA_METADATA_SYNC_MS`
+  (milliseconds, clamped to 10 ms - 60 s; defaults 100 and 50). With 2000 and
+  500 the same broker idles at about 4 %.
+
 ## 0.10.1 — 2026-10-23
 
 The stall release. Every unresolved performance loss and every unresolved
